@@ -27,9 +27,12 @@ def cmd_analyze(args) -> int:
         args.engines = ",".join(engines.ALL_ENGINES)
     for name in [e.strip() for e in args.engines.split(",") if e.strip()]:
         try:
-            fn_name = f"{name}_scan" if name in ("iac", "secrets") \
-                else f"{name}_audit"
-            findings.extend(getattr(engines, fn_name)(args.target))
+            if name == "sca":
+                findings.extend(engines.sca_scan(args.target))
+            else:
+                fn_name = f"{name}_scan" if name in ("iac", "secrets") \
+                    else f"{name}_audit"
+                findings.extend(getattr(engines, fn_name)(args.target))
             engines_used.append(name)
         except engines.EngineUnavailable as e:
             print(f"[skip] engine {name} unavailable: {e}", file=sys.stderr)

@@ -47,14 +47,22 @@ class Finding:
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3,
                   "info": 4}
 
-TEST_MARKERS = ("/tests/", "/test_", "/conftest", "/fixtures/",
+TEST_MARKERS = ("/tests/", "/conftest", "/fixtures/",
                 "/__snapshots__/", "/demo_target/")
 
 
 def is_test_path(path: str) -> bool:
-    """Findings inside test/demo fixtures are expected, not incidents."""
+    """Findings inside test/demo fixtures are expected, not incidents.
+
+    Directory markers (a tests/ dir, a fixtures/ dir) match anywhere in
+    the path; `test_` only matches the FILENAME — pytest tmp dirs are
+    named test_* but hold ordinary files, not fixtures.
+    """
     p = path.replace("\\", "/")
-    return any(m in p for m in TEST_MARKERS)
+    if any(m in p for m in TEST_MARKERS):
+        return True
+    name = p.rsplit("/", 1)[-1]
+    return name.startswith(("test_", "test-", "conftest"))
 
 
 def auto_verify(findings: list[Finding]) -> list[Finding]:
@@ -288,4 +296,160 @@ def triage_cve(record: dict) -> dict:
             "action": r.action, "cve": getattr(r, "cve", record.get("id"))}
 
 
-ALL_ENGINES = ["whitebox", "iac", "secrets"]
+# --------------------------------------------------------------------- SCA
+def _parse_requirements(text: str) -> list[tuple[str, str]]:
+    """Yield (name, version) pins from a requirements.txt body."""
+    out = []
+    for ln in text.splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if not ln or ln.startswith(("-r", "-e", "--")):
+            continue
+        m = re.match(r"([A-Za-z0-9_.\-]+)\s*==\s*([0-9][A-Za-z0-9_.\-]*)", ln)
+        if m:
+            out.append((m.group(1).lower().replace("_", "-"), m.group(2)))
+    return out
+
+
+def _parse_pyproject(text: str) -> list[tuple[str, str]]:
+    """Yield (name, version) pins from a pyproject [project] dependencies."""
+    out = []
+    in_deps = False
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith("dependencies") and "=" in s:
+            in_deps = True
+            continue
+        if in_deps:
+            if not s.startswith(('"', "'")) and s and not s.startswith("#"):
+                if s == "]":
+                    in_deps = False
+                continue
+            m = re.match(r'["\']([A-Za-z0-9_.\-]+)\s*==\s*'
+                         r'([0-9][A-Za-z0-9_.\-]*)["\']', s)
+            if m:
+                out.append((m.group(1).lower().replace("_", "-"),
+                            m.group(2)))
+    return out
+
+
+def _safe_cvss(vector: str) -> tuple[float | None, str]:
+    """CVSS via the pentest engine; malformed vectors degrade to (None, info)."""
+    try:
+        return cvss(vector)
+    except Exception:  # noqa: BLE001 — OSV vectors are untrusted input
+        return None, "info"
+
+
+# severity of an OSV vuln: max of its severity entries / database_specific
+def _osv_severity(vuln: dict) -> tuple[str, float | None]:
+    best, best_score = "info", None
+    for entry in vuln.get("severity", []) or []:
+        score_str = entry.get("score", "")
+        m = re.search(r"CVSS:3\.[01]/[^\s]+", score_str)
+        if m:
+            score, sev = _safe_cvss(m.group(0))
+            rank = {"critical": 0, "high": 1, "medium": 2,
+                    "low": 3, "info": 4}
+            if score is not None and (best_score is None
+                                      or rank[sev] < rank[best]):
+                best, best_score = sev, score
+    ds = vuln.get("database_specific", {}) or {}
+    if best_score is None and ds.get("severity"):
+        label = str(ds["severity"]).lower()
+        if label in ("critical", "high", "medium", "low"):
+            best = label
+    return best, best_score
+
+
+def _osv_query(package: str, ecosystem: str, version: str) -> list[dict]:
+    """Query OSV.dev — injectable for hermetic tests."""
+    import json as _json
+    import urllib.request
+    body = _json.dumps({"package": {"name": package, "ecosystem": ecosystem},
+                         "version": version}).encode()
+    req = urllib.request.Request(
+        "https://api.osv.dev/v1/query", data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return _json.loads(r.read()).get("vulns", [])
+
+
+def _dep_findings(path: Path, deps: list[tuple[str, str]],
+                  query_fn) -> list[Finding]:
+    findings = []
+    for name, version in deps:
+        try:
+            vulns = query_fn(name, "PyPI", version)
+        except OSError as e:  # network/API failure is a soft, visible result
+            findings.append(Finding(
+                source="sca", path=str(path), line=1,
+                title=f"SCA query failed for {name}=={version}",
+                severity="info", explanation=str(e)[:200],
+                fix="Check network access to api.osv.dev and re-run."))
+            continue
+        # OSV often returns GHSA + PYSEC + CVE records for one bug:
+        # group by CVE alias (fall back to the record id) and keep the
+        # record with the best data (higher severity wins).
+        by_key: dict[str, dict] = {}
+        for v in vulns:
+            cves = [a for a in (v.get("aliases") or [])
+                    if a.startswith("CVE-")]
+            key = cves[0] if cves else v.get("id", "?")
+            sev, score = _osv_severity(v)
+            rank = SEVERITY_ORDER
+            if key not in by_key or (
+                    rank.get(sev, 9) < rank.get(by_key[key]["_sev"], 9)):
+                v["_sev"], v["_score"] = sev, score
+                by_key[key] = v
+        for key, v in by_key.items():
+            sev, score = v["_sev"], v["_score"]
+            fixed = _first_fixed_version(v, name)
+            fix = (f"Upgrade {name} from {version} to {fixed}."
+                   if fixed else f"Upgrade {name} past {version}.")
+            findings.append(Finding(
+                source="sca", path=str(path), line=1,
+                title=f"{name}=={version}: {key} "
+                      f"({v.get('summary', 'vulnerable dependency')[:70]})",
+                cwe="CWE-1395", severity=sev, cvss=score,
+                explanation=v.get("summary", ""),
+                fix=fix,
+                tags=["dependency", f"pkg:{name}"]))
+    return findings
+
+
+def _first_fixed_version(vuln: dict, package: str) -> str:
+    """Smallest fixed version across the vuln's affected ranges."""
+    fixed = []
+    for aff in vuln.get("affected", []) or []:
+        if aff.get("package", {}).get("name", "").lower() != package:
+            continue
+        for rng in aff.get("ranges", []) or []:
+            for ev in rng.get("events", []) or []:
+                if "fixed" in ev:
+                    fixed.append(ev["fixed"])
+    return min(fixed) if fixed else ""
+
+
+def sca_scan(target: str, query_fn=_osv_query) -> list[Finding]:
+    """SCA: dependency vulnerability scan via live OSV.dev data."""
+    root = Path(target)
+    findings: list[Finding] = []
+    skip = {".git", ".venv", "node_modules", "__pycache__"}
+    for p in root.rglob("*"):
+        if not p.is_file() or any(s in p.parts for s in skip):
+            continue
+        if is_test_path(str(p)):
+            continue
+        deps: list[tuple[str, str]] = []
+        if p.name == "requirements.txt":
+            deps = _parse_requirements(
+                p.read_text(encoding="utf-8", errors="replace"))
+        elif p.name == "pyproject.toml":
+            deps = _parse_pyproject(
+                p.read_text(encoding="utf-8", errors="replace"))
+        if deps:
+            findings.extend(_dep_findings(p, deps, query_fn))
+    return findings
+
+
+ALL_ENGINES = ["whitebox", "iac", "secrets", "sca"]

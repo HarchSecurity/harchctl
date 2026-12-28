@@ -1,0 +1,57 @@
+name: Weekly self-analysis
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # every Monday 06:00 UTC
+  workflow_dispatch: {}    # manual trigger
+
+jobs:
+  dogfood-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      # sibling engines — harchctl imports them
+      - uses: actions/checkout@v4
+        with:
+          repository: HarchSecurity/pentest
+          path: _siblings/pentest
+      - uses: actions/checkout@v4
+        with:
+          repository: HarchSecurity/whitebox
+          path: _siblings/whitebox
+      - uses: actions/checkout@v4
+        with:
+          repository: HarchSecurity/evals
+          path: _siblings/evals
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e . pytest
+        env:
+          HARCH_SIBLINGS: ${{ github.workspace }}/_siblings
+      - name: Analyze the harchctl repository itself
+        env:
+          HARCH_SIBLINGS: ${{ github.workspace }}/_siblings
+        run: |
+          harchctl analyze . --out self-scan.md --engines whitebox,iac,secrets
+          harchctl analyze . --out self-scan.json --engines whitebox,iac,secrets
+          echo "--- summary ---"
+          python3 - << 'EOF'
+          import json
+          d = json.load(open('self-scan.json'))
+          print('total:', d['total'], '| by_severity:', d['by_severity'])
+          real = [f for f in d['findings']
+                  if 'verified-false-positive' not in f['tags']]
+          print('after auto-verify:', len(real))
+          for f in real[:10]:
+              print(' ', f['severity'], f['title'], f['path'])
+          EOF
+      - name: Upload scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-self-scan
+          path: self-scan.*
+          retention-days: 90

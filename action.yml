@@ -1,0 +1,50 @@
+name: 'harchctl PR guard'
+description: >-
+  Guard a pull request with the Harch Security engines: hidden-channel
+  detection and risky diff patterns via harchctl guard. Fails the check
+  (exit 2) when the diff is rejected.
+branding:
+  icon: 'shield'
+  color: 'gray-dark'
+
+inputs:
+  fail-on-findings:
+    description: Fail the job when the guard rejects the diff
+    required: false
+    default: 'true'
+  diff-ref:
+    description: Base ref to diff against (defaults to the PR base)
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install harchctl
+      shell: bash
+      run: |
+        pip install -q git+https://github.com/HarchSecurity/harchctl.git
+    - name: Guard the pull request diff
+      shell: bash
+      env:
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        DIFF_REF: ${{ inputs.diff-ref }}
+      run: |
+        set -o pipefail
+        # full PR diff: commits against the base branch
+        BASE="${DIFF_REF:-${{ github.event.pull_request.base.sha || github.event.before }}}"
+        git fetch --quiet origin "$BASE" 2>/dev/null || true
+        set +e
+        git diff "$BASE"...HEAD | harchctl guard - > guard-report.txt 2>&1
+        rc=$?
+        set -e
+        cat guard-report.txt
+        echo "---- guard exit code: $rc ----"
+        if [ "$rc" -eq 2 ] && [ "$FAIL_ON_FINDINGS" = "true" ]; then
+          echo "::error::harchctl guard rejected this diff — see report above"
+          exit 1
+        fi
+        if [ "$rc" -gt 2 ]; then
+          echo "::error::harchctl guard failed to run (exit $rc)"
+          exit 1
+        fi

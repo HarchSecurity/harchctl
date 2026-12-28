@@ -14,6 +14,10 @@ results into one deduplicated, severity-ranked report:
   (open security groups, privileged containers, root users, embedded secrets)
 - **secrets** — high-signal credential sweep (AWS keys, GitHub tokens,
   private keys, API keys) with placeholder filtering
+- **sca** — dependency vulnerability scan against **live OSV.dev data**
+  (requirements.txt / pyproject.toml exact pins): CVE + GHSA ids,
+  CVSS scores via the pentest engine, and the exact fixed version to
+  upgrade to. One finding per CVE (GHSA/PYSEC duplicates merged).
 
 Plus single-purpose commands:
 
@@ -45,6 +49,29 @@ Findings inside test/demo paths are tagged `test-fixture` and suppressed
 by default (they are usually planted samples that verify the detectors).
 `auto_verify` marks likely false positives (e.g. PyTorch `model.eval()`
 flagged as "Dynamic eval") with a visible status line.
+
+## GitHub Action (PR guard)
+
+This repo doubles as a reusable action. In any org repository:
+
+```yaml
+- uses: HarchSecurity/harchctl/.github/workflows/pr-guard.yml@main
+```
+
+or compose it yourself:
+
+```yaml
+- uses: HarchSecurity/harchctl@main
+  with:
+    fail-on-findings: 'true'
+```
+
+The action installs harchctl, diffs the PR against its base, and runs
+`harchctl guard` — hidden-channel payloads and risky patterns fail the
+check. `action.yml` documents the inputs.
+
+A scheduled `self-scan.yml` also runs the engines against this repo
+every Monday and uploads the report as an artifact.
 
 ## Exit codes
 

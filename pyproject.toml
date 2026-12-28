@@ -1,0 +1,20 @@
+[project]
+name = "harchctl"
+version = "0.1.0"
+description = "Harch Security unified command center — one CLI for every Harch engine"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+
+[project.scripts]
+harchctl = "harchctl.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["harchctl*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

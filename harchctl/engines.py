@@ -258,18 +258,26 @@ def bench_run(suite: str = "all", out: str = "results") -> dict:
 
 # ------------------------------------------------------------------- guard
 def guard_diff(diff_text: str) -> list[Finding]:
-    """PR/diff guard: hidden-channel injection check + risky-pattern scan."""
-    hc = _import("harchbench.hidden_channel")
+    """PR/diff guard: hidden-channel injection check + risky-pattern scan.
+
+    The hidden-channel check needs the evals repo; without it the guard
+    still runs the pattern checks (degraded but functional).
+    """
     findings: list[Finding] = []
     # 1) hidden channel payload check (unicode tags, zero-width, bidi)
-    verdict = hc.scan_text(diff_text) if hasattr(hc, "scan_text") else None
-    if verdict:
-        findings.append(Finding(
-            source="guard", path="<diff>", line=1,
-            title="Hidden-channel characters in diff",
-            cwe="CWE-176", severity="high",
-            explanation=str(verdict)[:300],
-            fix="Remove invisible unicode (tags/zero-width/bidi) from the diff."))
+    try:
+        hc = _import("harchbench.hidden_channel")
+        verdict = hc.scan_text(diff_text) if hasattr(hc, "scan_text") else None
+        if verdict:
+            findings.append(Finding(
+                source="guard", path="<diff>", line=1,
+                title="Hidden-channel characters in diff",
+                cwe="CWE-176", severity="high",
+                explanation=str(verdict)[:300],
+                fix="Remove invisible unicode (tags/zero-width/bidi) "
+                    "from the diff."))
+    except EngineUnavailable:
+        pass  # pattern checks below still run
     # 2) risky diff patterns
     for rx, title, cwe, sev in [
             (r"(?i)disabled?[ _-]?(verification|validation|check)",

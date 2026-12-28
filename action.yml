@@ -40,11 +40,15 @@ runs:
         set -e
         cat guard-report.txt
         echo "---- guard exit code: $rc ----"
-        if [ "$rc" -eq 2 ] && [ "$FAIL_ON_FINDINGS" = "true" ]; then
-          echo "::error::harchctl guard rejected this diff — see report above"
-          exit 1
-        fi
-        if [ "$rc" -gt 2 ]; then
+        if [ "$rc" -eq 0 ]; then
+          echo "guard: diff is clean"
+        elif [ "$rc" -eq 2 ]; then
+          if [ "$FAIL_ON_FINDINGS" = "true" ]; then
+            echo "::error::harchctl guard rejected this diff — see report above"
+            exit 1
+          fi
+        else
+          # 1 = crash / any other failure: the guard MUST NOT silently pass
           echo "::error::harchctl guard failed to run (exit $rc)"
           exit 1
         fi

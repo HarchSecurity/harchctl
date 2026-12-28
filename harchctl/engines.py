@@ -8,6 +8,7 @@ instead of crashing the CLI.
 from __future__ import annotations
 
 import importlib
+import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
@@ -15,10 +16,11 @@ from pathlib import Path
 
 # sibling repos live next to harchctl in the monorepo
 _MONO = Path(__file__).resolve().parent.parent.parent
+_SIBLINGS = Path(os.environ.get("HARCH_SIBLINGS", str(_MONO)))
 for _repo in ("pentest", "whitebox", "pr-guard", "vuln-research",
               "model-zero", "evals"):
-    _p = str(_MONO / _repo)
-    if _p not in sys.path:
+    _p = str(_SIBLINGS / _repo)
+    if Path(_p).is_dir() and _p not in sys.path:
         sys.path.insert(0, _p)
 
 

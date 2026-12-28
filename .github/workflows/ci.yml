@@ -13,12 +13,28 @@ jobs:
         python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
+      # harchctl orchestrates sibling engines — integration tests import
+      # them, so check out the monorepo layout the package expects
+      - uses: actions/checkout@v4
+        with:
+          repository: HarchSecurity/pentest
+          path: _siblings/pentest
+      - uses: actions/checkout@v4
+        with:
+          repository: HarchSecurity/whitebox
+          path: _siblings/whitebox
+      - uses: actions/checkout@v4
+        with:
+          repository: HarchSecurity/evals
+          path: _siblings/evals
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e . ruff pytest
+      - run: pip install -e . ruff pytest defusedxml pyyaml
       - run: ruff check .
       - run: pytest tests/ -q
+        env:
+          HARCH_SIBLINGS: ${{ github.workspace }}/_siblings
 
   signature:
     name: Commit signature (100% signed)

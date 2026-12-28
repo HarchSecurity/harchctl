@@ -62,7 +62,6 @@ def auto_verify(findings: list[Finding]) -> list[Finding]:
     `model.eval()` is PyTorch, not Python eval(); a pattern inside a
     rules *definition* table is a detector, not vulnerable code.
     """
-    import re as _re
     for f in findings:
         if "test-fixture" in f.tags:
             continue

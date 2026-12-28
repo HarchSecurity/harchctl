@@ -1,0 +1,15 @@
+name: PR guard (dogfood)
+
+on:
+  pull_request:
+
+jobs:
+  harch-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # need full history for the base diff
+      - uses: ./
+        with:
+          fail-on-findings: 'true'

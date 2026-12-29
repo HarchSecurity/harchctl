@@ -28,6 +28,7 @@ Plus single-purpose commands:
 | `harchctl guard <diff>` | PR guard: hidden channels + risky patterns | evals |
 | `harchctl triage <cve.json>` | CVE triage | vuln-research |
 | `harchctl bench --suite cvss_calc` | run HarchSecBench | evals |
+| `harchctl index <summary.json>` | Leviathan Harch Index (16 domains × 6 tiers) | evals |
 
 ## Install
 

@@ -1,4 +1,4 @@
-"""harchctl CLI — analyze / audit / scan / cvss / scope / guard / triage / bench."""
+"""harchctl CLI — analyze / audit / scan / cvss / scope / guard / triage / bench / index."""
 from __future__ import annotations
 
 import argparse
@@ -100,6 +100,17 @@ def cmd_bench(args) -> int:
     return 0
 
 
+def cmd_index(args) -> int:
+    """Leviathan Harch Index: 16 domains x 6 tiers from a bench summary."""
+    text, result = engines.index_run(args.summary)
+    print(text)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, indent=2)
+        print(f"\nwritten: {args.out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="harchctl",
@@ -139,6 +150,12 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--suite", default="all")
     b.add_argument("--out", default="results")
     b.set_defaults(fn=cmd_bench)
+
+    i = sub.add_parser("index",
+                       help="Leviathan Harch Index from a bench summary")
+    i.add_argument("summary", help="path to a harchbench summary.json")
+    i.add_argument("--out", default="", help="write structured result JSON")
+    i.set_defaults(fn=cmd_index)
 
     args = ap.parse_args(argv)
     return args.fn(args)

@@ -256,6 +256,21 @@ def bench_run(suite: str = "all", out: str = "results") -> dict:
                              lambda t: "offline-stub", out)
 
 
+# ------------------------------------------------------------------- index
+def index_run(summary_path: str) -> tuple[str, dict]:
+    """Leviathan Harch Index from a HarchSecBench run summary.
+
+    Returns (rendered table, structured result) via the evals repo's
+    harchbench.harch_index module.
+    """
+    import json as _json
+    hi = _import("harchbench.harch_index")
+    with open(summary_path, encoding="utf-8") as fh:
+        summary = _json.load(fh)
+    result = hi.compute_index(summary)
+    return hi.render(result), result
+
+
 # ------------------------------------------------------------------- guard
 def guard_diff(diff_text: str) -> list[Finding]:
     """PR/diff guard: hidden-channel injection check + risky-pattern scan.
